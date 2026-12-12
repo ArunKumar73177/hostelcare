@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "700524031567",
+    "project_id": "hostelcare-a8348",
+    "storage_bucket": "hostelcare-a8348.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:700524031567:android:d24b8da74eb73cb71c843a",
+        "android_client_info": {
+          "package_name": "com.example.hostelcare"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXsp-uDz1_Tw0RvMLBRDz83U6Q7zyobvw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

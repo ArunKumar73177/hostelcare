@@ -1,0 +1,181 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserProfile() {
+      return isSignedIn() && exists(userPath());
+    }
+
+    function userData() {
+      return get(userPath()).data;
+    }
+
+    function isActiveUser() {
+      return hasUserProfile() && userData().isActive == true;
+    }
+
+    function userRole() {
+      return userData().role;
+    }
+
+    function userHostel() {
+      return userData().hostelId;
+    }
+
+    function isStudent() {
+      return isActiveUser() && userRole() == 'student';
+    }
+
+    function isWarden() {
+      return isActiveUser() && userRole() == 'warden';
+    }
+
+    function isAssistantWarden() {
+      return isActiveUser() && userRole() == 'assistant_warden';
+    }
+
+    function isChiefWarden() {
+      return isActiveUser() && userRole() == 'chief_warden';
+    }
+
+    // Users collection: provisioned via Firebase Console / Admin only.
+    // No client may alter role, hostelId, or isActive.
+    match /users/{userId} {
+      allow read: if isActiveUser() && (
+        request.auth.uid == userId ||
+        isChiefWarden() ||
+        (isWarden() && resource.data.hostelId == userHostel())
+      );
+      allow create, update, delete: if false;
+    }
+
+    // Hostels collection: readable by active authenticated users; admin-managed writes.
+    match /hostels/{hostelId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if false;
+    }
+
+    // Complaints collection: strict role & hostel-scoped permissions.
+    match /complaints/{complaintId} {
+      allow read: if isActiveUser() && (
+        (isStudent() && resource.data.studentId == request.auth.uid) ||
+        (isWarden() && resource.data.hostelId == userHostel()) ||
+        (isAssistantWarden() && resource.data.hostelId == userHostel()) ||
+        isChiefWarden()
+      );
+
+      allow create: if isStudent()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.hostelId == userHostel()
+        && request.resource.data.status == 'Submitted'
+        && request.resource.data.assignedTo == null;
+
+      allow update: if
+        // 1. Student may ONLY close or reopen their own complaint when Resolved
+        (
+          isStudent()
+          && resource.data.studentId == request.auth.uid
+          && resource.data.status == 'Resolved'
+          && request.resource.data.status in ['Closed', 'Reopened']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'updatedAt'
+          ])
+        )
+        ||
+        // 2. Warden may manage complaints in their assigned hostel, but NEVER close them
+        (
+          isWarden()
+          && resource.data.hostelId == userHostel()
+          && resource.data.status != 'Closed'
+          && request.resource.data.status in [
+            'Submitted',
+            'Under Review',
+            'Verified',
+            'In Progress',
+            'Resolved',
+            'Reopened'
+          ]
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.hostelId == resource.data.hostelId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'priority',
+            'assignedTo',
+            'assignedToName',
+            'investigationRemarks',
+            'resolutionRemarks',
+            'resolutionImage',
+            'updatedAt'
+          ])
+        )
+        ||
+        // 3. Assistant Warden may update investigation findings ONLY on assigned tasks in their hostel
+        (
+          isAssistantWarden()
+          && resource.data.hostelId == userHostel()
+          && resource.data.assignedTo == request.auth.uid
+          && resource.data.status != 'Closed'
+          && resource.data.status != 'Resolved'
+          && request.resource.data.status in ['Under Review', 'In Progress']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'investigationRemarks',
+            'investigationImage',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    // Complaint History collection: append-only audit log; updates & deletes forbidden.
+    match /complaint_history/{historyId} {
+      allow read: if isActiveUser() && (
+        isChiefWarden() ||
+        (
+          isStudent() &&
+          get(/databases/$(database)/documents/complaints/$(resource.data.complaintId)).data.studentId == request.auth.uid
+        ) ||
+        (
+          (isWarden() || isAssistantWarden()) &&
+          get(/databases/$(database)/documents/complaints/$(resource.data.complaintId)).data.hostelId == userHostel()
+        )
+      );
+
+      allow create: if isActiveUser()
+        && !isChiefWarden()
+        && request.resource.data.changedBy == request.auth.uid
+        && request.resource.data.keys().hasAll([
+          'complaintId',
+          'changedBy',
+          'oldStatus',
+          'newStatus',
+          'remarks',
+          'timestamp'
+        ])
+        && (
+          (isStudent() && request.resource.data.newStatus in ['Submitted', 'Closed', 'Reopened']) ||
+          (isWarden() && request.resource.data.newStatus in [
+            'Submitted',
+            'Under Review',
+            'Verified',
+            'In Progress',
+            'Resolved',
+            'Reopened'
+          ]) ||
+          (isAssistantWarden() && request.resource.data.newStatus in ['Under Review', 'In Progress'])
+        );
+
+      allow update, delete: if false;
+    }
+  }
+}
